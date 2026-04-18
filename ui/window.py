@@ -78,11 +78,17 @@ class VoiceWorker(QThread):
 from PyQt6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QLabel
 
 class ScreenshotModal(QDialog):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, gesture_controller=None):
         super().__init__(parent)
+        self.gesture_controller = gesture_controller
         self.setWindowTitle("JARVIS — Confirm Screenshot")
-        self.setFixedSize(380, 180)
+        self.setFixedSize(380, 200)
         self.setModal(True)
+        # Always on top of all windows
+        self.setWindowFlags(
+            self.windowFlags()
+            | Qt.WindowType.WindowStaysOnTopHint
+        )
         self.setStyleSheet("""
             QDialog {
                 background-color: #040c18;
@@ -124,7 +130,7 @@ class ScreenshotModal(QDialog):
         icon_lbl.setFont(QFont("Segoe UI", 15, QFont.Weight.Bold))
         v.addWidget(icon_lbl)
 
-        sub = QLabel("Swag gesture confirmed. Take screenshot?")
+        sub = QLabel("Swag gesture confirmed. Take screenshot?\n(You can also show 👍 thumbs up to confirm)")
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sub.setStyleSheet("color: #7ab8ff; font-size: 11px;")
         v.addWidget(sub)
@@ -145,6 +151,16 @@ class ScreenshotModal(QDialog):
         btns.addWidget(reject)
 
         v.addLayout(btns)
+
+        # Poll for thumbs-up gesture to auto-accept
+        self._gesture_timer = QTimer(self)
+        self._gesture_timer.timeout.connect(self._check_thumbs_up)
+        self._gesture_timer.start(200)  # check every 200ms
+
+    def _check_thumbs_up(self):
+        if self.gesture_controller and getattr(self.gesture_controller, 'thumbs_up_confirm', False):
+            self.gesture_controller.thumbs_up_confirm = False
+            self.accept()
 
 # ── Main Window ──────────────────────────────────────────────────────────────
 class JarvisWindow(QMainWindow):
@@ -194,12 +210,20 @@ class JarvisWindow(QMainWindow):
     
 
     def _show_screenshot_modal(self):
-        modal = ScreenshotModal(self)
+        self.gesture_controller.modal_active = True
+        self.gesture_controller.thumbs_up_confirm = False
+        modal = ScreenshotModal(self, gesture_controller=self.gesture_controller)
         if modal.exec() == QDialog.DialogCode.Accepted:
-            self.gesture_controller.take_screenshot()
-            self._append_jarvis("📸 Screenshot taken and saved to your Desktop, sir.")
+            self.gesture_controller.modal_active = False
+            # Delay so the modal fully disappears before capturing
+            QTimer.singleShot(500, self._take_screenshot_after_modal)
         else:
+            self.gesture_controller.modal_active = False
             self._append_jarvis("Screenshot cancelled.")
+
+    def _take_screenshot_after_modal(self):
+        self.gesture_controller.take_screenshot()
+        self._append_jarvis("📸 Screenshot taken and saved to screenshots folder, sir.")
 
     # ── UI ───────────────────────────────────────────────────────────────────
     def _setup_ui(self):

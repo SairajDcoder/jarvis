@@ -71,6 +71,10 @@ class GestureController:
         self.swag_start       = None
         self.swag_confirmed   = False
 
+        # Thumbs-up gesture flag (used to confirm screenshot modal)
+        self.thumbs_up_confirm = False
+        self.modal_active      = False  # only detect thumbs-up when modal is open
+
         # General cooldown per gesture
         self.last_times = {}
         self.cooldowns  = {
@@ -200,6 +204,13 @@ class GestureController:
             # Use knuckle as reference — more reliable than wrist
             if tip_y < base_y - 0.04:
                 return "VOLUME_UP", "INDEX UP - Volume Up"
+
+        # ── Thumbs up: only thumb up, all others closed → confirm screenshot (only when modal is active) ──
+        if self.modal_active and thumb == 1 and index == 0 and middle == 0 and ring == 0 and pinky == 0:
+            self.thumbs_up_confirm = True
+            if self.callback:
+                self.callback("👍 Thumbs up detected — confirming screenshot!")
+            return None, "👍 THUMBS UP - Confirm"
 
         # ── Open palm (4-5 fingers) → smooth scroll ──
         if count >= 4:
@@ -356,11 +367,15 @@ class GestureController:
 
     # ── Take screenshot (called after modal confirm) ───────────────────────────
     def take_screenshot(self):
-        ts   = datetime.now().strftime("%Y%m%d_%H%M%S")
-        path = os.path.join(os.path.expanduser("~"), "Desktop", f"jarvis_{ts}.png")
+        ts  = datetime.now().strftime("%Y%m%d_%H%M%S")
+        # Save inside project's screenshots folder
+        project_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        ss_dir = os.path.join(project_dir, "screenshots")
+        os.makedirs(ss_dir, exist_ok=True)
+        path = os.path.join(ss_dir, f"jarvis_{ts}.png")
         pyautogui.screenshot(path)
         if self.callback:
-            self.callback(f"📸 Screenshot saved to Desktop as jarvis_{ts}.png")
+            self.callback(f"📸 Screenshot saved to screenshots/jarvis_{ts}.png")
 
     # ── Volume helper ─────────────────────────────────────────────────────────
     def _change_volume(self, delta):
