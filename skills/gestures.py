@@ -77,7 +77,6 @@ class GestureController:
             "VOLUME_UP":    0.3,
             "VOLUME_DOWN":  0.3,
             "SWAG":         3.0,
-            "PINKY_THUMB":  2.0,
             "SCROLL":       0.0,   # no cooldown, continuous
         }
 
@@ -188,19 +187,19 @@ class GestureController:
         if index == 1 and pinky == 1 and thumb == 1 and middle == 0 and ring == 0:
             return self._handle_swag(frame, w, h), "SWAG - Hold for screenshot"
 
-        # ── Pinky + Thumb only ──
-        if thumb == 1 and pinky == 1 and index == 0 and middle == 0 and ring == 0:
-            return "PINKY_THUMB", "PINKY+THUMB - Open App"
 
-        # ── Single index finger pointing UP or DOWN ──
+
+        # ── Peace sign: index + middle up, others closed → Volume Down ──
+        if index == 1 and middle == 1 and thumb == 0 and ring == 0 and pinky == 0:
+            return "VOLUME_DOWN", "PEACE - Volume Down"
+
+        # ── Single index finger pointing UP → Volume Up ──
         if count == 1 and index == 1:
             tip_y    = lm[8].y   # index fingertip
             base_y   = lm[5].y   # index finger base knuckle
             # Use knuckle as reference — more reliable than wrist
             if tip_y < base_y - 0.04:
                 return "VOLUME_UP", "INDEX UP - Volume Up"
-            else:
-                return "VOLUME_DOWN", "INDEX DOWN - Volume Down"
 
         # ── Open palm (4-5 fingers) → smooth scroll ──
         if count >= 4:
@@ -353,11 +352,7 @@ class GestureController:
             if self.screenshot_confirm:
                 self.screenshot_confirm()
 
-        elif gesture == "PINKY_THUMB":
-            # Open Notepad as default — user can customize
-            import subprocess
-            subprocess.Popen("notepad")
-            if self.callback: self.callback("📝 Opening Notepad")
+
 
     # ── Take screenshot (called after modal confirm) ───────────────────────────
     def take_screenshot(self):
@@ -386,9 +381,9 @@ class GestureController:
         cv2.addWeighted(overlay, 0.75, frame, 0.25, 0, frame)
 
         guide = [
-            "  [1] Index UP = Vol Up        [1v] Index DOWN = Vol Down",
+            "  [1] Index UP = Vol Up        [PEACE] = Vol Down",
             "  [SWAG] Hold 1.5s = Screenshot Confirm",
-            "  [PINKY+THUMB] = Open App     [PINCH] = Move Window",
+            "  [PINCH] = Move Window",
         ]
         for i, line in enumerate(guide):
             cv2.putText(frame, line, (10, h - 90 + i * 28),
