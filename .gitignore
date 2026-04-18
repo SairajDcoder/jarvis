@@ -1,0 +1,22 @@
+# Virtual environment
+jarvis_env/
+venv/
+env/
+ENV/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# IDEs
+.vscode/
+.idea/
+
+# Secret files
+.env
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
