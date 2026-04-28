@@ -15,6 +15,11 @@ from core.voice import Voice
 from core.computer import Computer
 import threading
 from core.sysmon import SystemMonitor
+from ui.settings import SettingsDialog, load_settings
+from core.notifications import NotificationSystem
+from ui.reminder_dialog import ReminderDialog
+from core.computer_use import ComputerUse
+from ui.computer_use_overlay import ComputerUseOverlay
 
 # Fix DPI warning on Windows
 try:
@@ -33,6 +38,9 @@ class Signals(QObject):
     listening_stop   = pyqtSignal()
     gesture_message  = pyqtSignal(str)        # ← ADD THIS
     screenshot_modal = pyqtSignal()           # ← ADD THIS
+    cu_started = pyqtSignal()
+    cu_stopped = pyqtSignal()
+    cu_step    = pyqtSignal(str)
 
 
 # ── AI Worker ────────────────────────────────────────────────────────────────
@@ -47,6 +55,24 @@ class AssistantWorker(QThread):
 
     def run(self):
         self.signals.status_change.emit("PROCESSING")
+        # Check if this is a computer use task
+        cu_keywords = [
+            "open chrome", "search for", "download", "click on",
+            "go to", "browse", "find on screen", "solve the quiz",
+            "fill the form", "scroll down on", "type in"
+        ]
+        text_lower = self.text.lower()
+        is_cu_task = any(kw in text_lower for kw in cu_keywords)
+
+        if is_cu_task:
+            self.signals.response_ready.emit(
+                "Switching to computer control mode, sir. Stand by."
+            )
+            self.signals.status_change.emit("ONLINE")
+            # Trigger computer use from outside
+            self.signals.user_message.emit(f"__CU__:{self.text}")
+            return
+
         reply = self.assistant.chat(self.text)
         self.computer.execute(reply)
         self.signals.response_ready.emit(reply)
@@ -180,6 +206,23 @@ class JarvisWindow(QMainWindow):
         self.gesture_active = False
         self.sysmon = SystemMonitor()
 
+        self.notif = NotificationSystem(
+            on_reminder_callback=lambda msg: self.signals.gesture_message.emit(msg)
+        )
+        self.notif.start()
+
+        self.computer_use = ComputerUse(
+            on_status_callback=lambda s: self.signals.status_change.emit(s),
+            on_message_callback=lambda m: self.signals.gesture_message.emit(m),
+            on_start=lambda: self.signals.cu_started.emit(),
+            on_stop=lambda: self.signals.cu_stopped.emit(),
+            on_step=lambda s: self.signals.cu_step.emit(s)
+        )
+
+        # Floating overlay
+        self.cu_overlay = ComputerUseOverlay()
+        self.cu_overlay.stop_requested.connect(self._stop_computer_use)
+
         self._setup_ui()
         self._connect_signals()
         self._start_animation()
@@ -192,6 +235,58 @@ class JarvisWindow(QMainWindow):
         # Wake word LAST — after all UI is ready
         self.wake_detector = WakeWordDetector(on_detected_callback=self._on_wake_word)
         self.wake_detector.start()
+
+    def _stop_computer_use(self):
+        self.computer_use.stop()
+        self.cu_overlay.hide_overlay()
+        self._append_jarvis("Computer control aborted, sir.")
+
+    def _get_weather(self):
+        self._append_jarvis("Fetching weather, sir...")
+        def fetch():
+            data, err = self.notif.get_weather("Pune")
+            if err:
+                self.signals.gesture_message.emit(f"Weather error: {err}")
+            else:
+                self.notif.toast("🌤 JARVIS Weather", data["summary"])
+                self.signals.gesture_message.emit(data["summary"])
+                threading.Thread(
+                    target=lambda: self.voice.speak(data["summary"]),
+                    daemon=True
+                ).start()
+        threading.Thread(target=fetch, daemon=True).start()
+
+    def _open_reminders(self):
+        dialog = ReminderDialog(self.notif.get_reminders(), self)
+        dialog.reminder_added.connect(self._on_reminder_added)
+        dialog.exec()
+
+    def _on_reminder_added(self, message, due_dt):
+        self.notif.add_reminder(message, due_dt)
+        time_str = due_dt.strftime("%I:%M %p on %d %b")
+        self._append_jarvis(f"Reminder set for {time_str} — '{message}'. I won't let you forget, sir.")
+
+    def _open_settings(self):
+        dialog = SettingsDialog(self)
+        dialog.settings_saved.connect(self._apply_settings)
+        dialog.exec()
+
+    def _apply_settings(self, settings):
+        # Apply name
+        name = settings["general"]["name"]
+        self.assistant.set_user_name(name)
+
+        # Apply voice settings
+        v = settings["voice"]
+        self.voice.engine.setProperty('rate',   v["speed"])
+        self.voice.engine.setProperty('volume', v["volume"])
+        voices = self.voice.engine.getProperty('voices')
+        for voice in voices:
+            if v["gender"].lower() in voice.name.lower():
+                self.voice.engine.setProperty('voice', voice.id)
+                break
+
+        self._append_jarvis(f"Settings saved. Welcome, {name}. All systems updated.")
 
     def _on_gesture(self, msg):
         self.signals.status_change.emit("GESTURE DETECTED")
@@ -276,6 +371,31 @@ class JarvisWindow(QMainWindow):
         info.addWidget(t)
         info.addWidget(s)
         h.addLayout(info)
+        settings_btn = QPushButton("⚙")
+        settings_btn.setObjectName("settingsBtn")
+        settings_btn.setFixedSize(36, 36)
+        settings_btn.setFont(QFont("Segoe UI", 16))
+        settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        settings_btn.setToolTip("Settings")
+        settings_btn.clicked.connect(self._open_settings)
+        h.addWidget(settings_btn)
+        weather_btn = QPushButton("🌤")
+        weather_btn.setObjectName("settingsBtn")
+        weather_btn.setFixedSize(36, 36)
+        weather_btn.setFont(QFont("Segoe UI", 16))
+        weather_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        weather_btn.setToolTip("Get Weather")
+        weather_btn.clicked.connect(self._get_weather)
+        h.addWidget(weather_btn)
+
+        reminder_btn = QPushButton("⏰")
+        reminder_btn.setObjectName("settingsBtn")
+        reminder_btn.setFixedSize(36, 36)
+        reminder_btn.setFont(QFont("Segoe UI", 16))
+        reminder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        reminder_btn.setToolTip("Reminders")
+        reminder_btn.clicked.connect(self._open_reminders)
+        h.addWidget(reminder_btn)
         h.addStretch()
 
         self.online_dot = QLabel("● ONLINE")
@@ -334,7 +454,7 @@ class JarvisWindow(QMainWindow):
         # Start live updates
         self.dash_timer = QTimer()
         self.dash_timer.timeout.connect(self._refresh_dashboard)
-        self.dash_timer.start(2000)  # update every 2 seconds
+        self.dash_timer.start(3000)  # update every 3 seconds
         QTimer.singleShot(100, self._refresh_dashboard)
 
         return frame
@@ -415,50 +535,52 @@ class JarvisWindow(QMainWindow):
         return {"up": up, "down": down, "sent": sent, "recv": recv}
 
     def _refresh_dashboard(self):
+        threading.Thread(target=self._fetch_dashboard_data, daemon=True).start()
+
+    def _fetch_dashboard_data(self):
         try:
             d = self.sysmon.get_all()
+            # Use QTimer to update UI on main thread
+            QTimer.singleShot(0, lambda: self._apply_dashboard(d))
+        except Exception as e:
+            print(f"[Dashboard Error] {e}")
 
-            # CPU
+    def _apply_dashboard(self, d):
+        try:
             cpu = d["cpu"]
             self._update_bar(self.cpu_bar, cpu["percent"],
                              f'{cpu["percent"]}%',
                              f'{cpu["cores"]}C/{cpu["threads"]}T  {cpu["freq"]} GHz')
 
-            # RAM
             ram = d["ram"]
             self._update_bar(self.ram_bar, ram["percent"],
                              f'{ram["percent"]}%',
                              f'{ram["used"]} / {ram["total"]} GB')
 
-            # Disk
             disk = d["disk"]
             self._update_bar(self.disk_bar, disk["percent"],
                              f'{disk["percent"]}%',
                              f'{disk["used"]} / {disk["total"]} GB')
 
-            # Battery
             bat = d["battery"]
             if bat["percent"] == -1:
                 self._update_bar(self.bat_bar, 0, "N/A", "No battery")
             else:
-                plug = "⚡" if bat["plugged"] else "🔋"
+                plug = "Charging" if bat["plugged"] else "Battery"
                 self._update_bar(self.bat_bar, bat["percent"],
                                  f'{bat["percent"]}%',
-                                 f'{plug} {bat["time_left"]}')
+                                 f'{plug} - {bat["time_left"]}')
 
-            # Network
             net = d["network"]
             spd = net["speed"]
-            self.net_lbl["up"].setText(f'↑  {spd["up"]} KB/s')
-            self.net_lbl["down"].setText(f'↓  {spd["down"]} KB/s')
+            self.net_lbl["up"].setText(f'Up: {spd["up"]} KB/s')
+            self.net_lbl["down"].setText(f'Dn: {spd["down"]} KB/s')
             self.net_lbl["sent"].setText(f'Sent: {net["sent"]} MB')
             self.net_lbl["recv"].setText(f'Recv: {net["recv"]} MB')
 
-            # Uptime
             self.uptime_lbl.setText(f'UPTIME: {d["uptime"]}')
-
         except Exception as e:
-            print(f"[Dashboard Error] {e}")
+            print(f"[Dashboard Apply Error] {e}")
 
     def _update_bar(self, card, percent, value, sub):
         card["val"].setText(value)
@@ -549,7 +671,32 @@ class JarvisWindow(QMainWindow):
         send.clicked.connect(self._send)
         h.addWidget(send)
 
+        cu_btn = QPushButton("🖥")
+        cu_btn.setObjectName("micBtn")
+        cu_btn.setFixedSize(48, 48)
+        cu_btn.setFont(QFont("Segoe UI", 18))
+        cu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        cu_btn.setToolTip("Computer Use — Let Jarvis control your screen")
+        cu_btn.clicked.connect(self._send_computer_use)
+        h.addWidget(cu_btn)
+
         return frame
+
+    def _send_computer_use(self):
+        task = self.input_box.text().strip()
+        if not task:
+            self._append_jarvis("Tell me what to do on your screen, sir.")
+            return
+        self.input_box.clear()
+        self._append_user(task)
+        self._append_jarvis(
+            "Engaging computer control mode. I'll take over your screen. "
+            "Move mouse to top-left corner to abort at any time, sir."
+        )
+        threading.Thread(
+            target=lambda: self.computer_use.run_task(task),
+            daemon=True
+        ).start()
 
     def _toggle_gestures(self):
         if self.gesture_active:
@@ -582,6 +729,9 @@ class JarvisWindow(QMainWindow):
         self.signals.listening_stop.connect(lambda: self.online_dot.setStyleSheet("color:#00d4ff;"))
         self.signals.gesture_message.connect(self._on_gesture)
         self.signals.screenshot_modal.connect(self._show_screenshot_modal)
+        self.signals.cu_started.connect(self.cu_overlay.show_overlay)
+        self.signals.cu_stopped.connect(self.cu_overlay.hide_overlay)
+        self.signals.cu_step.connect(self.cu_overlay.set_step)
 
     # ── Actions ──────────────────────────────────────────────────────────────
     def _send(self):
@@ -625,6 +775,10 @@ class JarvisWindow(QMainWindow):
 
     @pyqtSlot(str)
     def _on_voice_input(self, text):
+        if text.startswith("__CU__:"):
+            task = text[7:]
+            self.computer_use.run_task(task)
+            return
         self._append_user(f"🎤 {text}")
         self.is_listening = False
         self.mic_btn.setText("🎤")
@@ -833,4 +987,11 @@ class JarvisWindow(QMainWindow):
         #netUp   { color: #00ff88; }
         #netDown { color: #00d4ff; }
         #uptimeLbl { color: #1a4a6a; }
+        #settingsBtn {
+            background: transparent;
+            border: 1px solid #0a2540;
+            border-radius: 18px;
+            color: #3a7abd;
+        }
+        #settingsBtn:hover { color: #00d4ff; border-color: #00d4ff; }
         """

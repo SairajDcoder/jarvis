@@ -1,0 +1,21 @@
+{
+  "general": {
+    "name": "Sir",
+    "greeting_enabled": true,
+    "personality": "Witty & Sarcastic"
+  },
+  "voice": {
+    "speed": 175,
+    "volume": 1.0,
+    "gender": "Male",
+    "enabled": true
+  },
+  "gestures": {
+    "enabled": true,
+    "sensitivity": 75,
+    "pinch_threshold": 6
+  },
+  "appearance": {
+    "accent_color": "#00d4ff"
+  }
+}

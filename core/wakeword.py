@@ -2,6 +2,7 @@ import threading
 import numpy as np
 import pyaudio
 from openwakeword.model import Model
+import time
 
 class WakeWordDetector:
     def __init__(self, on_detected_callback):
@@ -52,10 +53,12 @@ class WakeWordDetector:
                     if score > 0.5 and cooldown == 0:
                         print(f"[JARVIS] Wake word detected! (score: {score:.2f})")
                         self.callback()
-                        cooldown = 30  # skip next 30 frames to avoid repeat
+                        cooldown = 30
 
                 if cooldown > 0:
                     cooldown -= 1
+
+                time.sleep(0.01)   # ← reduces CPU usage
 
         except Exception as e:
             print(f"[WakeWord Error] {e}")

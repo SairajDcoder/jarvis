@@ -1,6 +1,7 @@
 import psutil
 import platform
 from datetime import datetime
+import time
 
 
 class SystemMonitor:
@@ -17,10 +18,10 @@ class SystemMonitor:
     def cpu(self):
         freq = psutil.cpu_freq()
         return {
-            "percent": psutil.cpu_percent(interval=0.5),
+            "percent": psutil.cpu_percent(interval=None),  # non-blocking
             "cores":   psutil.cpu_count(logical=False),
             "threads": psutil.cpu_count(logical=True),
-            "freq":    round(freq.current / 1000, 2) if freq else 0,  # GHz
+            "freq":    round(freq.current / 1000, 2) if freq else 0,
         }
 
     def ram(self):
@@ -57,12 +58,21 @@ class SystemMonitor:
         }
 
     def _net_speed(self):
-        import time
-        s1 = psutil.net_io_counters()
-        time.sleep(0.3)
-        s2 = psutil.net_io_counters()
-        up   = round((s2.bytes_sent - s1.bytes_sent) / 0.3 / 1e3, 1)  # KB/s
-        down = round((s2.bytes_recv - s1.bytes_recv) / 0.3 / 1e3, 1)  # KB/s
+        # Non-blocking — compare against cached value
+        now   = time.time()
+        stats = psutil.net_io_counters()
+
+        if not hasattr(self, '_last_net'):
+            self._last_net  = stats
+            self._last_time = now
+            return {"up": 0, "down": 0}
+
+        dt   = max(now - self._last_time, 0.1)
+        up   = round((stats.bytes_sent - self._last_net.bytes_sent) / dt / 1e3, 1)
+        down = round((stats.bytes_recv - self._last_net.bytes_recv) / dt / 1e3, 1)
+
+        self._last_net  = stats
+        self._last_time = now
         return {"up": up, "down": down}
 
     def disk(self):

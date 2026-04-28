@@ -4,7 +4,7 @@ from core.personality import Personality
 
 class Assistant:
     def __init__(self):
-        self.model       = "gemma4:e4b"
+        self.model       = "qwen2.5:7b"
         self.memory      = Memory()
         self.personality = Personality()
 
